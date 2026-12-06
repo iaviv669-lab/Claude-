@@ -1,9 +1,11 @@
 // Ironrow push server: stores each phone's push subscription + weekly reminder schedule,
 // and every 5 minutes sends the reminders that are due (Web Push, VAPID).
-import { sendPush, type VapidKeys } from './webpush';
+import { sendPush, sendPushDetailed, type VapidKeys } from './webpush';
 import { dueReminders, validate, type Entry } from './schedule';
+import { validateRest } from './rest';
+export { RestTimer } from './rest';
 
-interface Env { SUBS: KVNamespace; VAPID_PUBLIC_KEY: string; VAPID_PRIVATE_KEY: string; VAPID_SUBJECT: string; ALLOWED_ORIGINS: string }
+interface Env { REST: DurableObjectNamespace; SUBS: KVNamespace; VAPID_PUBLIC_KEY: string; VAPID_PRIVATE_KEY: string; VAPID_SUBJECT: string; ALLOWED_ORIGINS: string }
 
 const vapid = (env: Env): VapidKeys => ({ publicKey: env.VAPID_PUBLIC_KEY, privateKey: env.VAPID_PRIVATE_KEY, subject: env.VAPID_SUBJECT });
 
@@ -39,6 +41,19 @@ export default {
         await env.SUBS.put(key, JSON.stringify(entry));
         return json({ ok: true, reminders: entry.reminders.length }, 200, h);
       }
+      if (req.method === 'POST' && (url.pathname === '/rest' || url.pathname === '/rest/cancel')) {
+        const body = (await req.json()) as { endpoint?: string; at?: number; title?: string; body?: string };
+        if (!body?.endpoint) return json({ ok: false, error: 'missing endpoint' }, 400, h);
+        const key = await keyFor(body.endpoint);
+        const stub = env.REST.get(env.REST.idFromName(key));
+        if (url.pathname === '/rest/cancel') { await stub.fetch('https://rest/cancel', { method: 'POST' }); return json({ ok: true }, 200, h); }
+        const err = validateRest(body);
+        if (err) return json({ ok: false, error: err }, 400, h);
+        const entry = (await env.SUBS.get(key, 'json')) as Entry | null;
+        if (!entry) return json({ ok: false, error: 'not subscribed' }, 404, h);
+        await stub.fetch('https://rest/arm', { method: 'POST', body: JSON.stringify({ sub: entry.sub, at: body.at, title: body.title, body: body.body }) });
+        return json({ ok: true }, 200, h);
+      }
       if (req.method === 'POST' && (url.pathname === '/unsubscribe' || url.pathname === '/test')) {
         const { endpoint } = (await req.json()) as { endpoint?: string };
         if (!endpoint) return json({ ok: false, error: 'missing endpoint' }, 400, h);
@@ -46,8 +61,8 @@ export default {
         if (url.pathname === '/unsubscribe') { await env.SUBS.delete(key); return json({ ok: true }, 200, h); }
         const entry = (await env.SUBS.get(key, 'json')) as Entry | null;
         if (!entry) return json({ ok: false, error: 'not subscribed' }, 404, h);
-        const status = await sendPush(entry.sub, { title: 'Ironrow', body: 'Notifications are working. You’ll get a reminder on your workout days.', url: './' }, vapid(env), 600);
-        return json({ ok: status >= 200 && status < 300, status }, 200, h);
+        const { status, reason } = await sendPushDetailed(entry.sub, { title: 'Ironrow', body: 'Notifications are working. You’ll get a reminder on your workout days.', url: './' }, vapid(env), 600);
+        return json({ ok: status >= 200 && status < 300, status, reason }, 200, h);
       }
       return json({ ok: false, error: 'not found' }, 404, h);
     } catch (e) {

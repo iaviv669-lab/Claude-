@@ -95,11 +95,16 @@ export async function vapidAuth(endpoint: string, v: VapidKeys, nowSec = Math.fl
 
 /** Send one notification. Returns the push service's HTTP status (201 = accepted; 404/410 = subscription gone). */
 export async function sendPush(sub: PushSubscriptionJSON, data: unknown, v: VapidKeys, ttlSec = 6 * 3600, fetchImpl: typeof fetch = fetch): Promise<number> {
+  return (await sendPushDetailed(sub, data, v, ttlSec, fetchImpl)).status;
+}
+
+/** Like sendPush, plus the push service's reason text (for troubleshooting). */
+export async function sendPushDetailed(sub: PushSubscriptionJSON, data: unknown, v: VapidKeys, ttlSec = 6 * 3600, fetchImpl: typeof fetch = fetch): Promise<{ status: number; reason: string }> {
   const body = await encryptPayload(sub, enc.encode(JSON.stringify(data)));
   const res = await fetchImpl(sub.endpoint, {
     method: 'POST',
     headers: { Authorization: await vapidAuth(sub.endpoint, v), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttlSec), Urgency: 'normal' },
     body,
   });
-  return res.status;
+  return { status: res.status, reason: res.ok ? '' : (await res.text().catch(() => '')).slice(0, 200) };
 }

@@ -17,3 +17,12 @@ ALLOWED_ORIGINS = "https://iaviv669-lab.github.io,http://localhost:4173,http://l
 [[kv_namespaces]]
 binding = "SUBS"
 id = "374d143d3781488db621a1701a24d8dd"
+
+# one tiny timer per phone for the lock-screen rest alarm
+[[durable_objects.bindings]]
+name = "REST"
+class_name = "RestTimer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RestTimer"]

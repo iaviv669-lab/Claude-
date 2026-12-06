@@ -85,3 +85,28 @@ export async function disablePush(): Promise<void> {
   if (sub) { await post('/unsubscribe', { endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
   await updateSettings({ pushEnabled: false });
 }
+
+// ---------- lock-screen rest alarm ----------
+
+/** Ask the server to ring (push) at `at` unless cancelled first. Quietly does nothing if notifications are off. */
+export async function armRestPush(at: number, title: string, body: string): Promise<void> {
+  const s = await getSettings();
+  if (!s.pushEnabled || pushSupport() !== 'ok' || Notification.permission !== 'granted') return;
+  const sub = await currentSubscription(false);
+  if (!sub) return;
+  await post('/rest', { endpoint: sub.endpoint, at, title, body });
+}
+
+export async function cancelRestPush(): Promise<void> {
+  const s = await getSettings();
+  if (!s.pushEnabled || pushSupport() !== 'ok') return;
+  const sub = await currentSubscription(false);
+  if (sub) await post('/rest/cancel', { endpoint: sub.endpoint });
+}
+
+/** Clear rest notifications left on the lock screen once the app is back on screen. */
+export async function closeRestNotifications(): Promise<void> {
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  for (const n of (await reg?.getNotifications()) ?? []) if (n.tag.startsWith('rest-')) n.close();
+}

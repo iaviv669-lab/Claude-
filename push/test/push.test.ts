@@ -81,3 +81,16 @@ describe('schedule', () => {
     expect(validate({ ...good, reminders: [{ ...good.reminders[0], time: '25:00' }] })).toBe('bad reminder');
   });
 });
+
+import { REPEATS, validateRest } from '../src/rest';
+describe('rest alarm', () => {
+  it('validates timing and text', () => {
+    const now = 1_000_000_000_000;
+    const ok = { endpoint: 'https://web.push.apple.com/x', at: now + 150_000, title: 'Rest’s over', body: 'Pec Deck · set 2 of 3' };
+    expect(validateRest(ok, now)).toBeNull();
+    expect(validateRest({ ...ok, at: now - 60_000 }, now)).toBe('bad time');
+    expect(validateRest({ ...ok, at: now + 3_600_000 }, now)).toBe('bad time');
+    expect(validateRest({ ...ok, title: 'x'.repeat(100) }, now)).toBe('bad text');
+  });
+  it('rings, then repeats twice', () => expect(REPEATS).toEqual([0, 20_000, 40_000]));
+});

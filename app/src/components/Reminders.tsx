@@ -92,12 +92,12 @@ export function Reminders({ settings }: { settings: Settings }) {
                     <Button className="flex-1" loading={pushBusy} onClick={() => run(sendTestPush, 'Test sent. It should arrive in a few seconds.')}><Send size={16} />Send a test</Button>
                     <Button variant="ghost" onClick={() => run(disablePush, 'Notifications turned off')}><BellOff size={16} />Turn off</Button>
                   </div>
-                  <p className="text-xs text-muted">Ironrow notifies you on each workout day, even when the app is closed. Change your plan or time and it updates the next time you open the app.</p>
+                  <p className="text-xs text-muted">Ironrow notifies you on each workout day, and when rest is over during a workout, even with the phone locked. Change your plan or time and it updates the next time you open the app.</p>
                 </div>
               ) : (
                 <>
                   <Button variant="primary" block loading={pushBusy} onClick={() => run(() => enablePush(time, lead), 'Notifications are on')}><BellRing size={18} />Turn on notifications</Button>
-                  <p className="text-xs text-muted">Ironrow will send you a notification on each workout day, even when the app is closed.</p>
+                  <p className="text-xs text-muted">Ironrow will notify you on each workout day, and when rest is over with the phone locked.</p>
                 </>
               )
             ) : support === 'install-first' ? (

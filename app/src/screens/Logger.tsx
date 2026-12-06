@@ -11,6 +11,7 @@ import { Button, Empty, IconButton, MenuItem, Sheet, Toggle, confirmDialog, inpu
 import { ExercisePicker } from '../components/ExercisePicker';
 import { fmtClock } from '../lib/time';
 import { chimeOnce, startAlarm, unlockAudio } from '../lib/alarm';
+import { armRestPush, cancelRestPush, closeRestNotifications } from '../lib/push';
 import { fmtWeight, fromKg, parseNum, toKg } from '../lib/units';
 import { plateBreakdown, nearestLoadable } from '../lib/plates';
 import { MUSCLE_LABEL } from '../data/seed';
@@ -63,6 +64,15 @@ export function Logger() {
   const stopAlarm = useRef<(() => void) | null>(null);
   const silence = () => { stopAlarm.current?.(); stopAlarm.current = null; setRinging(false); };
   useEffect(() => () => stopAlarm.current?.(), []);
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden) return;
+      closeRestNotifications().catch(() => {});
+      if (!session?.restEndsAt || Date.now() >= session.restEndsAt) cancelRestPush().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [session?.restEndsAt]);
   const cardRefs = useRef(new Map<Id, HTMLElement>());
 
   useWakeLock(!!session && session.status === 'active' && !!settings?.keepAwake);
@@ -81,7 +91,10 @@ export function Logger() {
       firedFor.current = session.restEndsAt;
       notifyIfHidden();
       repo.setRest(session.id, null);
-      if (settings?.restAlarm === 'chime') chimeOnce();
+      cancelRestPush().catch(() => {}); // we're on screen: ring here instead of on the lock screen
+      const late = Date.now() - session.restEndsAt > 5000; // came back after the lock screen already rang
+      if (late) setRinging(true);
+      else if (settings?.restAlarm === 'chime') chimeOnce();
       else {
         stopAlarm.current?.();
         stopAlarm.current = startAlarm({ loud: !!settings?.loudAlert, maxSec: 60 });
@@ -93,7 +106,10 @@ export function Logger() {
   const startRest = useCallback(async (sec: number) => {
     if (!session) return;
     firedFor.current = null;
-    await repo.setRest(session.id, Date.now() + sec * 1000);
+    const endsAt = Date.now() + sec * 1000;
+    await repo.setRest(session.id, endsAt);
+    // lock-screen alarm from the server, a moment after the in-app one (cancelled if the app is on screen)
+    armRestPush(endsAt + 1500, 'Rest’s over', nextUp(rows, exercises) ?? 'Time for your next set').catch(() => {});
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   }, [session]);
 
@@ -135,10 +151,11 @@ export function Logger() {
   const finish = async () => {
     const left = totalSets - doneSets;
     if (doneSets === 0) {
-      if (await confirmDialog({ title: 'Nothing logged yet', body: 'Discard this workout instead?', ok: 'Discard', danger: true })) { await repo.discardSession(session.id); nav('/'); }
+      if (await confirmDialog({ title: 'Nothing logged yet', body: 'Discard this workout instead?', ok: 'Discard', danger: true })) { cancelRestPush().catch(() => {}); await repo.discardSession(session.id); nav('/'); }
       return;
     }
     if (left > 0 && !(await confirmDialog({ title: 'Finish workout?', body: `${left} unticked set${left > 1 ? 's' : ''} will be removed.`, ok: 'Finish' }))) return;
+    cancelRestPush().catch(() => {});
     const prs = await repo.completeSession(session.id);
     sessionStorage.setItem(`prs:${session.id}`, JSON.stringify(prs));
     nav(`/session/${session.id}/summary`, { replace: true });
@@ -210,8 +227,13 @@ export function Logger() {
 
       <RestSheet open={restSheet} onClose={() => setRestSheet(false)} left={restLeft}
         onSet={async (sec) => { await startRest(sec); setRestSheet(false); }}
-        onAdjust={(d) => session.restEndsAt ? repo.setRest(session.id, Math.max(Date.now(), session.restEndsAt + d * 1000)) : startRest(Math.max(10, d))}
-        onSkip={async () => { await repo.setRest(session.id, null); setRestSheet(false); }} />
+        onAdjust={(d) => {
+          if (!session.restEndsAt) return startRest(Math.max(10, d));
+          const endsAt = Math.max(Date.now(), session.restEndsAt + d * 1000);
+          armRestPush(endsAt + 1500, 'Rest’s over', nextUp(rows, exercises) ?? 'Time for your next set').catch(() => {});
+          return repo.setRest(session.id, endsAt);
+        }}
+        onSkip={async () => { cancelRestPush().catch(() => {}); await repo.setRest(session.id, null); setRestSheet(false); }} />
 
       <Sheet open={menu} onClose={() => setMenu(false)} title="Workout">
         {session.status === 'paused'
@@ -223,7 +245,7 @@ export function Logger() {
         <MenuItem icon={<Disc3 size={20} />} hint="Warm-ups, auto-advance, keep screen on" onClick={() => { setMenu(false); setSettingsSheet(true); }}>Workout settings</MenuItem>
         <MenuItem icon={<Trash2 size={20} />} danger onClick={async () => {
           setMenu(false);
-          if (await confirmDialog({ title: 'Discard workout?', body: 'Everything logged in this session will be deleted.', ok: 'Discard', danger: true })) { await repo.discardSession(session.id); nav('/'); }
+          if (await confirmDialog({ title: 'Discard workout?', body: 'Everything logged in this session will be deleted.', ok: 'Discard', danger: true })) { cancelRestPush().catch(() => {}); await repo.discardSession(session.id); nav('/'); }
         }}>Discard workout</MenuItem>
       </Sheet>
 
@@ -484,7 +506,7 @@ function RestSheet({ open, onClose, left, onSet, onAdjust, onSkip }: { open: boo
       <div className="grid grid-cols-4 gap-2">
         {presets.map((s) => <Button key={s} size="sm" onClick={() => onSet(s)} className="num">{fmtClock(s)}</Button>)}
       </div>
-      <p className="mt-4 text-xs text-muted">When rest is over Ironrow rings like an alarm until you tap Stop. It can only ring while the app is open on screen, so keep “Keep screen on” switched on in Settings.</p>
+      <p className="mt-4 text-xs text-muted">When rest is over Ironrow rings like an alarm until you tap Stop. With notifications on (Settings → Workout reminders) it also alerts you on the lock screen.</p>
     </Sheet>
   );
 }
