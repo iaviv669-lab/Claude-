@@ -12,6 +12,7 @@ import { fmtWeight, parseNum, toKg } from '../lib/units';
 import { APP_NAME } from '../brand';
 import { saveFile } from '../lib/saveFile';
 import { Reminders } from '../components/Reminders';
+import { SHORTCUT_NAME, runTimerShortcut } from '../lib/iphoneTimer';
 
 async function download(name: string, text: string, type: string) {
   const r = await saveFile(name, text, type);
@@ -51,8 +52,10 @@ export default function Settings() {
           <Toggle label="Jump to the next exercise" checked={s.autoAdvance} onChange={(v) => repo.updateSettings({ autoAdvance: v })} />
           <div className="py-2">
             <p className="mb-2">When rest is over</p>
-            <Segmented label="Rest alert" value={s.restAlarm ?? 'alarm'} onChange={(restAlarm) => repo.updateSettings({ restAlarm })} options={[{ value: 'alarm', label: 'Ring until I stop it' }, { value: 'chime', label: 'One chime' }]} />
+            <Segmented label="Rest alert" value={s.restAlarm ?? 'alarm'} onChange={(restAlarm) => repo.updateSettings({ restAlarm })} options={[{ value: 'alarm', label: 'Alarm' }, { value: 'chime', label: 'Chime' }, { value: 'iphone-timer', label: 'iPhone timer' }]} />
+            <p className="mt-2 text-xs text-muted">{{ alarm: 'Rings in Ironrow until you tap Stop.', chime: 'One short chime in Ironrow.', 'iphone-timer': 'Starts your iPhone’s own timer, which rings like an alarm even when the phone is locked.' }[s.restAlarm ?? 'alarm']}</p>
           </div>
+          {s.restAlarm === 'iphone-timer' ? <IphoneTimerSetup /> : null}
           {(s.restAlarm ?? 'alarm') === 'alarm' ? <Toggle label="Louder alarm" checked={!!s.loudAlert} onChange={(v) => repo.updateSettings({ loudAlert: v })} /> : null}
           <button className={row} onClick={async () => { const m = await import('../lib/alarm'); m.unlockAudio(); const stop = m.startAlarm({ loud: !!s.loudAlert, maxSec: 4 }); setTimeout(stop, 4000); }}><span>Play the alarm sound</span><span className="text-sm text-accent">Test</span></button>
           <Toggle label="Keep screen on during workouts" hint="Recommended on iPhone: a locked phone pauses the rest timer alert until you come back" checked={s.keepAwake} onChange={(v) => repo.updateSettings({ keepAwake: v })} />
@@ -150,5 +153,25 @@ function WarmupScheme({ open, onClose, value }: { open: boolean; onClose: () => 
       ))}
       {v.length < 6 ? <Button size="sm" onClick={() => setV([...v, { pct: '90', reps: '1' }])}>Add step</Button> : null}
     </Sheet>
+  );
+}
+
+/** One-time setup for the "iPhone timer" rest mode: a Shortcut that starts the Clock timer. */
+function IphoneTimerSetup() {
+  return (
+    <div className="space-y-3 rounded-md bg-surface-2 p-3 text-sm">
+      <p className="font-semibold">One-time setup: create the “{SHORTCUT_NAME}” shortcut</p>
+      <ol className="list-decimal space-y-1.5 pl-5">
+        <li>Open the <b>Shortcuts</b> app and tap <b>+</b>.</li>
+        <li>Tap the name at the top and call it exactly <b>{SHORTCUT_NAME}</b>.</li>
+        <li>Tap <b>Add Action</b>, search <b>Start Timer</b> and add it.</li>
+        <li>In “Start timer for <u>30</u> <u>minutes</u>”: tap <b>minutes</b> → choose <b>seconds</b>. Tap <b>30</b> → choose the variable <b>Shortcut Input</b>.</li>
+        <li>If <b>Shortcut Input</b> isn’t offered: tap the <b>ⓘ</b> at the bottom, turn on <b>Show in Share Sheet</b>, then try step 4 again.</li>
+        <li>Tap <b>Done</b>.</li>
+      </ol>
+      <p className="text-muted">Then test it here. The first time, iPhone asks to open Shortcuts and may ask to allow the shortcut: tap <b>Open</b> / <b>Allow</b>. After it starts the timer, tap <b>◀ Ironrow</b> at the top-left to come back.</p>
+      <Button block onClick={() => runTimerShortcut(10)}>Test with a 10-second timer</Button>
+      <p className="text-xs text-muted">During workouts: ticking a set starts the iPhone timer with that exercise’s rest. Changing rest on Ironrow’s timer restarts it. To cancel a timer, stop it on the lock screen or in Clock.</p>
+    </div>
   );
 }

@@ -286,3 +286,28 @@ test('rest alarm rings full screen until stopped, +30 s snoozes', async ({ page 
   await alarm.getByRole('button', { name: 'Stop' }).click();
   await expect(alarm).toHaveCount(0);
 });
+
+test('iPhone timer mode hands the rest time to the Clock timer shortcut on tick', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __opened: string[]; __ironrowOpenUrl: (u: string) => void };
+    w.__opened = []; w.__ironrowOpenUrl = (u) => w.__opened.push(u);
+  });
+  await page.clock.install();
+  await onboard(page);
+  await page.getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('radio', { name: 'iPhone timer' }).click();
+  await expect(page.getByText('One-time setup: create the “Ironrow Rest” shortcut')).toBeVisible();
+  await page.getByRole('button', { name: 'Test with a 10-second timer' }).click();
+  const opened = () => page.evaluate(() => (window as unknown as { __opened: string[] }).__opened);
+  expect(await opened()).toEqual(['shortcuts://run-shortcut?name=Ironrow%20Rest&input=text&text=10']);
+  await page.getByRole('link', { name: 'Workouts' }).click();
+  await quickStartWith(page, ['Lat Pulldown']);
+  await page.getByLabel('Set 1 weight', { exact: true }).fill('50');
+  await page.getByLabel('Set 1 reps', { exact: true }).fill('10');
+  await page.waitForTimeout(300); // rest times are worked out in the background
+  await page.getByRole('button', { name: 'Complete set 1' }).click();
+  await expect.poll(opened).toContain('shortcuts://run-shortcut?name=Ironrow%20Rest&input=text&text=150');
+  // Ironrow's own alarm stays quiet in this mode
+  await page.clock.runFor('02:35');
+  await expect(page.getByRole('alertdialog', { name: 'Rest is over' })).toHaveCount(0);
+});

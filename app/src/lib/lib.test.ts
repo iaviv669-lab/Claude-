@@ -100,3 +100,11 @@ describe('alarm sound file', () => {
     expect(peak).toBeLessThanOrEqual(32767);
   });
 });
+
+import { timerShortcutUrl } from './iphoneTimer';
+describe('iPhone timer shortcut', () => {
+  it('builds the run-shortcut link with the rest seconds', () => {
+    expect(timerShortcutUrl(150)).toBe('shortcuts://run-shortcut?name=Ironrow%20Rest&input=text&text=150');
+    expect(timerShortcutUrl(89.6)).toBe('shortcuts://run-shortcut?name=Ironrow%20Rest&input=text&text=90');
+  });
+});

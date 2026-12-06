@@ -12,6 +12,7 @@ import { ExercisePicker } from '../components/ExercisePicker';
 import { fmtClock } from '../lib/time';
 import { chimeOnce, startAlarm, unlockAudio } from '../lib/alarm';
 import { armRestPush, cancelRestPush, closeRestNotifications } from '../lib/push';
+import { runTimerShortcut } from '../lib/iphoneTimer';
 import { fmtWeight, fromKg, parseNum, toKg } from '../lib/units';
 import { plateBreakdown, nearestLoadable } from '../lib/plates';
 import { MUSCLE_LABEL } from '../data/seed';
@@ -85,6 +86,18 @@ export function Logger() {
     return [...treeLive.ses].sort((a, b) => a.order - b.order).map((se) => ({ se, sets: (bySe.get(se.id) ?? []).sort((a, b) => a.index - b.index) }));
   }, [treeLive]);
 
+  const iphoneTimer = settings?.restAlarm === 'iphone-timer';
+  // rest per exercise, worked out ahead so a tap can hand it to the Clock timer instantly
+  const restBySe = useLiveQuery(async () => new Map(await Promise.all((treeLive?.ses ?? []).map(async (se) => [se.id, await repo.restFor(se.id)] as const))), [treeLive]);
+  /** Seconds of rest that ticking this set will start (null: none, e.g. mid-superset). Mirrors repo.completeSet. */
+  const restAfterTick = (set: SetLog, row: { se: SessionExercise }): number | null => {
+    if (row.se.supersetGroup) {
+      const group = rows.filter((r) => r.se.supersetGroup === row.se.supersetGroup);
+      if (group[group.length - 1].se.id !== row.se.id) return null;
+    }
+    if (set.type === 'warmup') return 60;
+    return restBySe?.get(row.se.id) ?? null;
+  };
   const restLeft = session?.restEndsAt ? Math.ceil((session.restEndsAt - t) / 1000) : 0;
   useEffect(() => {
     if (session?.restEndsAt && t >= session.restEndsAt && firedFor.current !== session.restEndsAt) {
@@ -93,7 +106,8 @@ export function Logger() {
       repo.setRest(session.id, null);
       cancelRestPush().catch(() => {}); // we're on screen: ring here instead of on the lock screen
       const late = Date.now() - session.restEndsAt > 5000; // came back after the lock screen already rang
-      if (late) setRinging(true);
+      if (settings?.restAlarm === 'iphone-timer') { /* the Clock timer rings */ }
+      else if (late) setRinging(true);
       else if (settings?.restAlarm === 'chime') chimeOnce();
       else {
         stopAlarm.current?.();
@@ -108,10 +122,11 @@ export function Logger() {
     firedFor.current = null;
     const endsAt = Date.now() + sec * 1000;
     await repo.setRest(session.id, endsAt);
+    if (settings?.restAlarm === 'iphone-timer') return; // the Clock timer rings instead
     // lock-screen alarm from the server, a moment after the in-app one (cancelled if the app is on screen)
     armRestPush(endsAt + 1500, 'Rest’s over', nextUp(rows, exercises) ?? 'Time for your next set').catch(() => {});
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
-  }, [session]);
+  }, [session, settings?.restAlarm]);
 
   if (session === undefined || (session && !tree)) return <div className="p-8 text-center text-muted">Loading…</div>;
   if (!session) {
@@ -134,6 +149,10 @@ export function Logger() {
   const onTick = async (set: SetLog, row: { se: SessionExercise; sets: SetLog[] }, placeholders: { weightKg: number | null; reps: number | null }) => {
     const done = !set.completed;
     unlockAudio(); // a tap: lets the rest alarm make sound later (iPhone rule)
+    if (done && iphoneTimer && (set.entries[0].reps ?? placeholders.reps) != null) {
+      const sec = restAfterTick(set, row);
+      if (sec) runTimerShortcut(sec); // must happen inside the tap, before anything async
+    }
     const rest = await repo.tickSet(set.id, done, placeholders);
     if (rest === 'need-reps') { toast('Enter reps first'); return; }
     if (done) navigator.vibrate?.(15);
@@ -226,14 +245,15 @@ export function Logger() {
       ) : null}
 
       <RestSheet open={restSheet} onClose={() => setRestSheet(false)} left={restLeft}
-        onSet={async (sec) => { await startRest(sec); setRestSheet(false); }}
+        onSet={async (sec) => { if (iphoneTimer) runTimerShortcut(sec); await startRest(sec); setRestSheet(false); }}
         onAdjust={(d) => {
           if (!session.restEndsAt) return startRest(Math.max(10, d));
           const endsAt = Math.max(Date.now(), session.restEndsAt + d * 1000);
+          if (iphoneTimer) { runTimerShortcut((endsAt - Date.now()) / 1000); return repo.setRest(session.id, endsAt); }
           armRestPush(endsAt + 1500, 'Rest’s over', nextUp(rows, exercises) ?? 'Time for your next set').catch(() => {});
           return repo.setRest(session.id, endsAt);
         }}
-        onSkip={async () => { cancelRestPush().catch(() => {}); await repo.setRest(session.id, null); setRestSheet(false); }} />
+        onSkip={async () => { cancelRestPush().catch(() => {}); if (iphoneTimer) toast('Stop the iPhone timer from the lock screen or the Clock app'); await repo.setRest(session.id, null); setRestSheet(false); }} />
 
       <Sheet open={menu} onClose={() => setMenu(false)} title="Workout">
         {session.status === 'paused'
