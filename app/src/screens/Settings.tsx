@@ -49,7 +49,12 @@ export default function Settings() {
           <Toggle label="Add warm-ups automatically" hint="Compound lifts, from your last working weight" checked={s.warmupAutomation === 'smart'} onChange={(v) => repo.updateSettings({ warmupAutomation: v ? 'smart' : 'off' })} />
           <button className={row} onClick={() => setWarmEdit(true)}><span>Warm-up scheme</span><span className="num text-sm text-muted">{s.warmupScheme.map((w) => `${Math.round(w.pct * 100)}%×${w.reps}`).join(' · ')}</span></button>
           <Toggle label="Jump to the next exercise" checked={s.autoAdvance} onChange={(v) => repo.updateSettings({ autoAdvance: v })} />
-          <Toggle label="Loud rest alert" hint="Three beeps and a longer buzz when rest is over" checked={!!s.loudAlert} onChange={(v) => repo.updateSettings({ loudAlert: v })} />
+          <div className="py-2">
+            <p className="mb-2">When rest is over</p>
+            <Segmented label="Rest alert" value={s.restAlarm ?? 'alarm'} onChange={(restAlarm) => repo.updateSettings({ restAlarm })} options={[{ value: 'alarm', label: 'Ring until I stop it' }, { value: 'chime', label: 'One chime' }]} />
+          </div>
+          {(s.restAlarm ?? 'alarm') === 'alarm' ? <Toggle label="Louder alarm" checked={!!s.loudAlert} onChange={(v) => repo.updateSettings({ loudAlert: v })} /> : null}
+          <button className={row} onClick={async () => { const m = await import('../lib/alarm'); m.unlockAudio(); const stop = m.startAlarm({ loud: !!s.loudAlert, maxSec: 4 }); setTimeout(stop, 4000); }}><span>Play the alarm sound</span><span className="text-sm text-accent">Test</span></button>
           <Toggle label="Keep screen on during workouts" hint="Recommended on iPhone: a locked phone pauses the rest timer alert until you come back" checked={s.keepAwake} onChange={(v) => repo.updateSettings({ keepAwake: v })} />
           <Toggle label="Count bodyweight in volume" hint="For pull-ups, dips etc. Uses your latest bodyweight." checked={s.bodyweightContribution} onChange={(v) => repo.updateSettings({ bodyweightContribution: v })} />
         </Card>

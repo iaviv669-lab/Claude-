@@ -129,6 +129,7 @@ export function App() {
   useEffect(() => {
     ensureSeeded().then(() => setReady(true)).catch((e) => setErr(String(e?.message ?? e)));
     navigator.storage?.persist?.().catch(() => {});
+    import('./lib/alarm').then((m) => m.installAudioUnlock()).catch(() => {});
     // keep push reminders in step with the plan (no-op when notifications are off)
     import('./lib/push').then((m) => m.syncPush()).catch(() => {});
   }, []);

@@ -38,7 +38,8 @@ export interface Settings extends Row {
   bodyweightContribution: boolean;
   prefill: 'previous' | 'targets';
   suggestProgression?: boolean;   // default on
-  loudAlert?: boolean;            // repeat the rest beep
+  loudAlert?: boolean;            // louder rest alarm
+  restAlarm?: 'alarm' | 'chime';  // ring until stopped (default) or one chime
   librarySeeded?: number;         // version of the big exercise library added to this device
   reminderTime?: string;          // "HH:MM" for calendar workout reminders
   reminderLead?: number;          // minutes before the workout to alert

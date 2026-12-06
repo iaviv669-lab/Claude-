@@ -250,3 +250,24 @@ test('workout reminders produce a calendar file for the weekly plan', async ({ p
   expect(ics).toContain('SUMMARY:Ironrow: Upper 1');
   expect(ics).toContain('TRIGGER:-PT15M');
 });
+
+test('rest alarm rings full screen until stopped, +30 s snoozes', async ({ page }) => {
+  await page.clock.install();
+  await onboard(page);
+  await quickStartWith(page, ['Lat Pulldown']);
+  await logSet(page, 1, '50', '10');
+  await expect(page.getByRole('button', { name: /Rest .* left/ })).toBeVisible();
+  // the tap unlocked audio
+  expect(await page.evaluate(() => typeof AudioContext)).toBe('function');
+  await page.clock.fastForward('03:00');
+  const alarm = page.getByRole('alertdialog', { name: 'Rest is over' });
+  await expect(alarm).toBeVisible();
+  await expect(alarm.getByText('Lat Pulldown · set 2 of 3')).toBeVisible();
+  await alarm.getByRole('button', { name: '+30 s more rest' }).click();
+  await expect(alarm).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Rest .* left/ })).toBeVisible();
+  await page.clock.fastForward('00:40');
+  await expect(alarm).toBeVisible();
+  await alarm.getByRole('button', { name: 'Stop' }).click();
+  await expect(alarm).toHaveCount(0);
+});

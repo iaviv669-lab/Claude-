@@ -10,6 +10,7 @@ import * as repo from '../data/repo';
 import { Button, Empty, IconButton, MenuItem, Sheet, Toggle, confirmDialog, inputCls, toast, useNow } from '../components/ui';
 import { ExercisePicker } from '../components/ExercisePicker';
 import { fmtClock } from '../lib/time';
+import { chimeOnce, startAlarm, unlockAudio } from '../lib/alarm';
 import { fmtWeight, fromKg, parseNum, toKg } from '../lib/units';
 import { plateBreakdown, nearestLoadable } from '../lib/plates';
 import { MUSCLE_LABEL } from '../data/seed';
@@ -19,23 +20,7 @@ const TYPE_NAME: Record<SetType, string> = { standard: 'Normal set', warmup: 'Wa
 
 // ---------- rest alert ----------
 
-let audioCtx: AudioContext | null = null;
-function beep(times = 1) {
-  try {
-    audioCtx ??= new AudioContext();
-    const t = audioCtx.currentTime;
-    const tones = Array.from({ length: times }, () => [880, 1175]).flat();
-    for (const [i, f] of tones.entries()) {
-      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
-      g.gain.setValueAtTime(0.0001, t + i * 0.18); g.gain.exponentialRampToValueAtTime(0.3, t + i * 0.18 + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.18 + 0.16);
-      o.start(t + i * 0.18); o.stop(t + i * 0.18 + 0.17);
-    }
-  } catch { /* no audio */ }
-}
-function restDone(loud = false) {
-  navigator.vibrate?.(loud ? [300, 120, 300, 120, 300] : [200, 100, 200]);
-  beep(loud ? 3 : 1);
+function notifyIfHidden() {
   if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
     try { new Notification('Rest is over', { body: 'Time for your next set.', tag: 'rest' }); } catch { /* ignore */ }
   }
@@ -74,6 +59,10 @@ export function Logger() {
   const [settingsSheet, setSettingsSheet] = useState(false);
   const [workoutNote, setWorkoutNote] = useState<string | null>(null);
   const firedFor = useRef<number | null>(null);
+  const [ringing, setRinging] = useState(false);
+  const stopAlarm = useRef<(() => void) | null>(null);
+  const silence = () => { stopAlarm.current?.(); stopAlarm.current = null; setRinging(false); };
+  useEffect(() => () => stopAlarm.current?.(), []);
   const cardRefs = useRef(new Map<Id, HTMLElement>());
 
   useWakeLock(!!session && session.status === 'active' && !!settings?.keepAwake);
@@ -90,8 +79,14 @@ export function Logger() {
   useEffect(() => {
     if (session?.restEndsAt && t >= session.restEndsAt && firedFor.current !== session.restEndsAt) {
       firedFor.current = session.restEndsAt;
-      restDone(!!settings?.loudAlert);
+      notifyIfHidden();
       repo.setRest(session.id, null);
+      if (settings?.restAlarm === 'chime') chimeOnce();
+      else {
+        stopAlarm.current?.();
+        stopAlarm.current = startAlarm({ loud: !!settings?.loudAlert, maxSec: 60 });
+        setRinging(true);
+      }
     }
   }, [t, session]);
 
@@ -122,6 +117,7 @@ export function Logger() {
 
   const onTick = async (set: SetLog, row: { se: SessionExercise; sets: SetLog[] }, placeholders: { weightKg: number | null; reps: number | null }) => {
     const done = !set.completed;
+    unlockAudio(); // a tap: lets the rest alarm make sound later (iPhone rule)
     const rest = await repo.tickSet(set.id, done, placeholders);
     if (rest === 'need-reps') { toast('Enter reps first'); return; }
     if (done) navigator.vibrate?.(15);
@@ -206,6 +202,11 @@ export function Logger() {
       </main>
 
       <ExercisePicker open={picker} onClose={() => setPicker(false)} gymId={session.gymId} onPick={(ids) => repo.addExercisesToSession(session.id, ids)} />
+
+      {ringing ? (
+        <AlarmOverlay next={nextUp(rows, exercises)} onStop={silence}
+          onSnooze={async () => { silence(); await startRest(30); }} />
+      ) : null}
 
       <RestSheet open={restSheet} onClose={() => setRestSheet(false)} left={restLeft}
         onSet={async (sec) => { await startRest(sec); setRestSheet(false); }}
@@ -483,7 +484,7 @@ function RestSheet({ open, onClose, left, onSet, onAdjust, onSkip }: { open: boo
       <div className="grid grid-cols-4 gap-2">
         {presets.map((s) => <Button key={s} size="sm" onClick={() => onSet(s)} className="num">{fmtClock(s)}</Button>)}
       </div>
-      <p className="mt-4 text-xs text-muted">You’ll get a beep and a buzz when rest is over, while the app is open. Phones pause apps like this one when locked, so keep “Keep screen on” switched on in Settings.</p>
+      <p className="mt-4 text-xs text-muted">When rest is over Ironrow rings like an alarm until you tap Stop. It can only ring while the app is open on screen, so keep “Keep screen on” switched on in Settings.</p>
     </Sheet>
   );
 }
@@ -545,5 +546,33 @@ function QuickSettings({ open, onClose, settings }: { open: boolean; onClose: ()
       <Toggle label="Keep screen on" hint="While a workout is running" checked={settings.keepAwake} onChange={(v) => repo.updateSettings({ keepAwake: v })} />
       <p className="mt-2 text-xs text-muted">Warm-up changes apply to exercises you add from now on. More in Settings.</p>
     </Sheet>
+  );
+}
+
+/** What comes next: the first unticked set's exercise and set number. */
+function nextUp(rows: { se: SessionExercise; sets: SetLog[] }[], exercises?: Map<Id, Exercise>): string | null {
+  for (const r of rows) {
+    const i = r.sets.findIndex((s) => !s.completed);
+    if (i >= 0) return `${exercises?.get(r.se.exerciseId)?.name ?? 'Next exercise'} · set ${i + 1} of ${r.sets.length}`;
+  }
+  return null;
+}
+
+/** Full-screen alarm like a phone alarm: rings until Stop (or +30 s, or a minute passes). */
+function AlarmOverlay({ next, onStop, onSnooze }: { next: string | null; onStop: () => void; onSnooze: () => void }) {
+  const stopRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { stopRef.current?.focus(); }, []);
+  return (
+    <div role="alertdialog" aria-modal="true" aria-label="Rest is over" className="brand-gradient fixed inset-0 z-[80] flex flex-col items-center justify-between px-6 text-white" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 4rem)', paddingBottom: 'calc(env(safe-area-inset-bottom) + 3rem)' }}>
+      <div className="text-center">
+        <Timer size={40} className="mx-auto animate-pulse" aria-hidden />
+        <p className="mt-4 text-display font-bold">Rest’s over</p>
+        {next ? <p className="mt-2 text-lg text-white/85">{next}</p> : null}
+      </div>
+      <div className="flex w-full max-w-app flex-col items-center gap-4">
+        <button ref={stopRef} onClick={onStop} className="h-40 w-40 rounded-full bg-white text-2xl font-bold text-[#2a1173] shadow-pop active:scale-95">Stop</button>
+        <button onClick={onSnooze} className="h-12 rounded-full bg-white/15 px-6 text-base font-semibold active:bg-white/25">+30 s more rest</button>
+      </div>
+    </div>
   );
 }
