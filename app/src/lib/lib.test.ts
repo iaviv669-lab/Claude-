@@ -82,3 +82,21 @@ describe('calendar reminders', () => {
     expect(fold('a'.repeat(80)).split('\r\n ').join('')).toBe('a'.repeat(80));
   });
 });
+
+import { renderAlarmWav } from './alarm';
+describe('alarm sound file', () => {
+  it('is a valid 16-bit mono WAV of one 1.5 s bar, not silent, not clipping', () => {
+    const w = renderAlarmWav(22050);
+    const dv = new DataView(w.buffer);
+    const tag = (o: number) => String.fromCharCode(...w.subarray(o, o + 4));
+    expect([tag(0), tag(8), tag(12), tag(36)]).toEqual(['RIFF', 'WAVE', 'fmt ', 'data']);
+    expect(dv.getUint16(22, true)).toBe(1);
+    expect(dv.getUint32(24, true)).toBe(22050);
+    const n = dv.getUint32(40, true) / 2;
+    expect(n).toBe(Math.round(1.5 * 22050));
+    let peak = 0;
+    for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(dv.getInt16(44 + i * 2, true)));
+    expect(peak).toBeGreaterThan(30000);
+    expect(peak).toBeLessThanOrEqual(32767);
+  });
+});

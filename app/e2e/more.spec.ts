@@ -252,6 +252,19 @@ test('workout reminders produce a calendar file for the weekly plan', async ({ p
 });
 
 test('rest alarm rings full screen until stopped, +30 s snoozes', async ({ page }) => {
+  // record every media play() and whether the browser allowed it
+  await page.addInitScript(() => {
+    const w = window as unknown as { __plays: { loop: boolean; ok: boolean | null }[] };
+    w.__plays = [];
+    const orig = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+      const rec = { loop: this.loop, ok: null as boolean | null };
+      w.__plays.push(rec);
+      const p = orig.call(this);
+      p.then(() => { rec.ok = true; }, () => { rec.ok = false; });
+      return p;
+    };
+  });
   await page.clock.install();
   await onboard(page);
   await quickStartWith(page, ['Lat Pulldown']);
@@ -266,8 +279,10 @@ test('rest alarm rings full screen until stopped, +30 s snoozes', async ({ page 
   await alarm.getByRole('button', { name: '+30 s more rest' }).click();
   await expect(alarm).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Rest .* left/ })).toBeVisible();
-  await page.clock.fastForward('00:40');
+  await page.clock.runFor('00:32'); // screen on the whole time: the alarm fires the moment rest ends
   await expect(alarm).toBeVisible();
+  // the looping alarm sound was started and the browser let it play (unlocked by the earlier taps)
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __plays: { loop: boolean; ok: boolean | null }[] }).__plays.filter((p) => p.loop).map((p) => p.ok))).toContain(true);
   await alarm.getByRole('button', { name: 'Stop' }).click();
   await expect(alarm).toHaveCount(0);
 });
